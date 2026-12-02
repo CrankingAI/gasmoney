@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gasmoney": {
+      "command": "npx",
+      "args": ["-y", "gasmoney", "mcp"]
+    }
+  }
+}

@@ -2,6 +2,27 @@
   "name": "gasmoney",
   "version": "0.1.0",
   "description": "Get testnet gas money into your wallets: create wallets, open faucets, watch balances, track throttles.",
+  "keywords": [
+    "testnet",
+    "faucet",
+    "gas",
+    "wallet",
+    "base-sepolia",
+    "sepolia",
+    "usdc",
+    "solana-devnet",
+    "mcp",
+    "cli",
+    "viem"
+  ],
+  "homepage": "https://github.com/CrankingAI/gasmoney#readme",
+  "bugs": {
+    "url": "https://github.com/CrankingAI/gasmoney/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CrankingAI/gasmoney.git"
+  },
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -10,6 +31,7 @@
   },
   "files": [
     "dist",
+    "skills",
     "README.md",
     "LICENSE"
   ],
@@ -19,8 +41,14 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "dev": "node src/cli.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --test 'test/**/*.test.ts'"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p site/tsconfig.json",
+    "test": "node --test 'test/**/*.test.ts'",
+    "site": "node site/build.ts",
+    "check-faucets": "node scripts/check-faucets.ts",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
     "@noble/hashes": "^1.8.0",

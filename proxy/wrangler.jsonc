@@ -1,0 +1,15 @@
+{
+  // Deploy: npx wrangler deploy -c proxy/wrangler.jsonc
+  "name": "gasmoney-dev",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "gasmoney.dev", "custom_domain": true },
+    { "pattern": "www.gasmoney.dev", "custom_domain": true }
+  ],
+  "vars": {
+    // App Service Builder's service-provided URL for the 'gasmoney' app
+    "ORIGIN": "https://REPLACE-WITH-BUILDER-URL"
+  }
+}

@@ -1,0 +1,179 @@
+{
+  "checked": "2026-12-02T03:43:02.494Z",
+  "results": {
+    "circle": {
+      "url": "https://faucet.circle.com/",
+      "status": "ok",
+      "http": 200,
+      "ms": 323
+    },
+    "cdp": {
+      "url": "https://portal.cdp.coinbase.com/products/faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 420
+    },
+    "alchemy": {
+      "url": "https://www.alchemy.com/faucets",
+      "status": "ok",
+      "http": 200,
+      "ms": 286
+    },
+    "quicknode": {
+      "url": "https://faucet.quicknode.com/drip",
+      "status": "ok",
+      "http": 200,
+      "ms": 204
+    },
+    "superchain": {
+      "url": "https://console.optimism.io/faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 421
+    },
+    "ethfaucet": {
+      "url": "https://ethfaucet.com/",
+      "status": "ok",
+      "http": 200,
+      "ms": 230
+    },
+    "chainlink": {
+      "url": "https://faucets.chain.link/",
+      "status": "ok",
+      "http": 200,
+      "ms": 199
+    },
+    "google-web3": {
+      "url": "https://cloud.google.com/application/web3/faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 416
+    },
+    "pow-sepolia": {
+      "url": "https://sepolia-faucet.pk910.de/",
+      "status": "ok",
+      "http": 200,
+      "ms": 567
+    },
+    "pow-hoodi": {
+      "url": "https://hoodi-faucet.pk910.de/",
+      "status": "ok",
+      "http": 200,
+      "ms": 701
+    },
+    "openfaucet": {
+      "url": "https://openfaucet.org/",
+      "status": "ok",
+      "http": 200,
+      "ms": 264
+    },
+    "metamask": {
+      "url": "https://developer.metamask.com/faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 292
+    },
+    "chainstack": {
+      "url": "https://faucet.chainstack.com/",
+      "status": "ok",
+      "http": 200,
+      "ms": 822
+    },
+    "polygon": {
+      "url": "https://faucet.polygon.technology/",
+      "status": "blocked",
+      "http": 403,
+      "ms": 98
+    },
+    "avalanche": {
+      "url": "https://build.avax.network/console/primary-network/faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 180
+    },
+    "bnb": {
+      "url": "https://www.bnbchain.org/en/testnet-faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 837
+    },
+    "celo": {
+      "url": "https://faucet.celo.org/celo-sepolia",
+      "status": "ok",
+      "http": 200,
+      "ms": 537
+    },
+    "sei": {
+      "url": "https://docs.sei.io/learn/faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 152
+    },
+    "megaeth": {
+      "url": "https://testnet.megaeth.com",
+      "status": "ok",
+      "http": 200,
+      "ms": 273
+    },
+    "gnosis": {
+      "url": "https://faucet.gnosischain.com/?chain=chiado",
+      "status": "ok",
+      "http": 200,
+      "ms": 284
+    },
+    "monad": {
+      "url": "https://faucet.monad.xyz",
+      "status": "blocked",
+      "http": 429,
+      "ms": 149
+    },
+    "berachain": {
+      "url": "https://bepolia.hub.berachain.com/faucet",
+      "status": "blocked",
+      "http": 429,
+      "ms": 231
+    },
+    "story": {
+      "url": "https://aeneid.faucet.story.foundation",
+      "status": "blocked",
+      "http": 403,
+      "ms": 128
+    },
+    "somnia": {
+      "url": "https://explorer.testnet.somnia.network/faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 291
+    },
+    "sonic": {
+      "url": "https://testnet.soniclabs.com/account",
+      "status": "ok",
+      "http": 200,
+      "ms": 329
+    },
+    "mantle": {
+      "url": "https://faucet.mantle.xyz/",
+      "status": "ok",
+      "http": 200,
+      "ms": 256
+    },
+    "plume": {
+      "url": "https://faucet.plume.org",
+      "status": "ok",
+      "http": 200,
+      "ms": 241
+    },
+    "citrea": {
+      "url": "https://citrea.xyz/faucet",
+      "status": "ok",
+      "http": 200,
+      "ms": 557
+    },
+    "solana": {
+      "url": "https://faucet.solana.com/",
+      "status": "ok",
+      "http": 200,
+      "ms": 271
+    }
+  }
+}

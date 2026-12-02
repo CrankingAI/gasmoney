@@ -1,0 +1,10 @@
+# App Service Builder manifest: the gasmoney website (site/build.ts → static files).
+# Docs: https://builder.appservice.azure.com/docs/reference/builder-yaml/
+components:
+  - name: site
+    role: static
+    platform: nodejs
+    platformVersion: "24"
+    build: npm ci --omit=dev && node site/build.ts --out "$DESTINATION_DIR/site"
+    output: site
+    path: /

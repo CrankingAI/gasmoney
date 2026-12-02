@@ -1,0 +1,93 @@
+name: gasmoney fund
+description: Claim testnet tokens for an address from the Coinbase CDP faucet API, and wait until they land.
+author: CrankingAI
+branding:
+  icon: droplet
+  color: blue
+
+inputs:
+  chain:
+    description: "Chain slug: base-sepolia, ethereum-sepolia, ethereum-hoodi or solana-devnet"
+    required: true
+  token:
+    description: "Token to claim: eth, usdc, eurc or sol. Empty = the chain's gas token"
+    required: false
+    default: ""
+  address:
+    description: Address to fund (a public address; no key is needed)
+    required: true
+  claims:
+    description: "API claims to make (CDP drips 1 USDC/EURC or 0.0001 ETH per claim; 10 USDC/day per key)"
+    required: false
+    default: "1"
+  timeout:
+    description: How long to wait for the funds to arrive, e.g. 90s or 3m
+    required: false
+    default: "3m"
+  cdp-api-key-id:
+    description: CDP API key id (store it as a secret)
+    required: true
+  cdp-api-key-secret:
+    description: CDP API key secret (store it as a secret)
+    required: true
+
+outputs:
+  tx:
+    description: Transaction hash(es) of the successful claims, space-separated
+    value: ${{ steps.fund.outputs.tx }}
+  amount:
+    description: How much arrived, in whole tokens (e.g. "1")
+    value: ${{ steps.fund.outputs.amount }}
+  balance:
+    description: The address's balance after funding, in whole tokens
+    value: ${{ steps.fund.outputs.balance }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check Node.js
+      id: node
+      shell: bash
+      run: |
+        # gasmoney runs its TypeScript source directly, which needs Node 22.18+.
+        if node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=18)?0:1)' 2>/dev/null; then
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Set up Node.js 24
+      if: steps.node.outputs.ok != 'true'
+      uses: actions/setup-node@v7
+      with:
+        node-version: 24
+
+    - name: Install gasmoney
+      shell: bash
+      run: npm ci --omit=dev --no-audit --no-fund --prefix "$GITHUB_ACTION_PATH" >/dev/null
+
+    - name: Claim and wait
+      id: fund
+      shell: bash
+      env:
+        CDP_API_KEY_ID: ${{ inputs.cdp-api-key-id }}
+        CDP_API_KEY_SECRET: ${{ inputs.cdp-api-key-secret }}
+        GASMONEY_HOME: ${{ runner.temp }}/gasmoney
+        GM_CHAIN: ${{ inputs.chain }}
+        GM_TOKEN: ${{ inputs.token }}
+        GM_ADDRESS: ${{ inputs.address }}
+        GM_CLAIMS: ${{ inputs.claims }}
+        GM_TIMEOUT: ${{ inputs.timeout }}
+      run: |
+        set -uo pipefail
+        for v in "$GM_CHAIN" "$GM_TOKEN" "$GM_ADDRESS" "$GM_CLAIMS" "$GM_TIMEOUT"; do
+          case "$v" in -*|*$'\n'*|*$'\r'*) echo "::error::gasmoney: inputs can't start with '-' or contain line breaks"; exit 2;; esac
+        done
+        args=(--json fund "$GM_CHAIN")
+        [ -n "$GM_TOKEN" ] && args+=("$GM_TOKEN")
+        args+=(-w "$GM_ADDRESS" --api-only --claims "$GM_CLAIMS" --timeout "$GM_TIMEOUT")
+        # composite bash runs with -e: capture gm's exit code instead of aborting on failure
+        code=0
+        out="$(node "$GITHUB_ACTION_PATH/src/cli.ts" "${args[@]}")" || code=$?
+        GM_OUT="$out" node "$GITHUB_ACTION_PATH/scripts/action-outputs.mjs" "$code"
+        exit $code

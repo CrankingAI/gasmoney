@@ -1,0 +1,10 @@
+{
+  "name": "gasmoney",
+  "version": "0.1.0",
+  "description": "Get testnet gas money into local wallets: create wallets, fund them from faucets, wait for balances. Adds the gasmoney skill and the `gm mcp` server.",
+  "author": { "name": "CrankingAI" },
+  "homepage": "https://github.com/CrankingAI/gasmoney",
+  "repository": "https://github.com/CrankingAI/gasmoney",
+  "license": "MIT",
+  "keywords": ["testnet", "faucet", "wallet", "evm", "solana", "mcp"]
+}

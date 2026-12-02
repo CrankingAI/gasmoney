@@ -1,0 +1,13 @@
+{
+  "name": "gasmoney",
+  "owner": { "name": "CrankingAI" },
+  "metadata": { "description": "gasmoney: testnet wallets and faucet funding for coding agents" },
+  "plugins": [
+    {
+      "name": "gasmoney",
+      "source": "./plugin",
+      "description": "Testnet wallets and faucet funding: the gasmoney skill plus the `gm mcp` server.",
+      "category": "development"
+    }
+  ]
+}

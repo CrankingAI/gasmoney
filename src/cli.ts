@@ -164,6 +164,10 @@ Home: ~/.gasmoney (GASMONEY_HOME). RPC override: GM_RPC_<CHAIN>=<url>, e.g. GM_R
     .option("-w, --wallet <name|address>", "wallet to test")
     .action((o) => cmdDoctor(o));
 
+  p.command("mcp")
+    .description("run a Model Context Protocol server on stdio, so coding agents can create, fund and check wallets (no key export)")
+    .action(async () => (await import("./mcp/server.ts")).serve());
+
   return p;
 }
 

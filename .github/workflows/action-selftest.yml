@@ -1,0 +1,40 @@
+name: action self-test
+
+# Runs this repo's GitHub Action for real: one 0.0001 ETH claim on base-sepolia from the
+# CDP faucet API. Needs secrets CDP_API_KEY_ID and CDP_API_KEY_SECRET and a repository
+# variable GM_TEST_ADDRESS (a public address to fund); skips itself otherwise.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fund:
+    runs-on: ubuntu-latest
+    env:
+      HAS_KEY: ${{ secrets.CDP_API_KEY_ID != '' && vars.GM_TEST_ADDRESS != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        if: env.HAS_KEY == 'true'
+      - name: Skip (no CDP key or GM_TEST_ADDRESS configured)
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::set secrets CDP_API_KEY_ID/CDP_API_KEY_SECRET and variable GM_TEST_ADDRESS to run this"
+      - id: gm
+        if: env.HAS_KEY == 'true'
+        uses: ./
+        with:
+          chain: base-sepolia
+          token: eth
+          address: ${{ vars.GM_TEST_ADDRESS }}
+          cdp-api-key-id: ${{ secrets.CDP_API_KEY_ID }}
+          cdp-api-key-secret: ${{ secrets.CDP_API_KEY_SECRET }}
+      - if: env.HAS_KEY == 'true'
+        env:
+          TX: ${{ steps.gm.outputs.tx }}
+          AMOUNT: ${{ steps.gm.outputs.amount }}
+          BALANCE: ${{ steps.gm.outputs.balance }}
+        run: |
+          echo "tx=$TX amount=$AMOUNT balance=$BALANCE"
+          [ -n "$TX" ] || { echo "::error::no transaction returned"; exit 1; }

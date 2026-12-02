@@ -23,9 +23,12 @@ USDC on base-sepolia → evm-1 0x7eFb…49C9
 Needs Node 22.18+.
 
 ```bash
-npm install && npm run build && npm link   # puts `gm` and `gasmoney` on PATH
-gm doctor                                  # checks install → keys → RPC → a real balance read
+npm install -g gasmoney   # puts `gm` and `gasmoney` on PATH (or run it once: npx gasmoney)
+gm doctor                 # checks install → keys → RPC → a real balance read
 ```
+
+If another `gm` is already on your PATH (GraphicsMagick installs one), use `gasmoney`.
+From a clone: `npm install && npm run build && npm link`.
 
 ## Commands
 
@@ -55,6 +58,58 @@ When time runs out it waits 30 more seconds for a `+` before giving up.
 
 Chains resolve by slug, alias, or chain id: `base-sepolia`, `basesep`, `84532`.
 A typo gets suggestions.
+
+## Use it from an agent
+
+`gm mcp` is a local MCP server (stdio, no extra dependencies). It wraps the same commands as
+tools: `list_chains`, `list_faucets`, `get_balance`, `list_wallets`, `create_wallet`,
+`watch_address`, `fund`, `wait_for_balance`, `record_throttle`, `history`, `doctor`.
+Keys never cross it: there is no export tool, `create_wallet` returns only the address, and
+API keys are set with `gm apikey`, not by the agent. `fund` returns at once (a human
+solves any CAPTCHA in the browser it opened); `wait_for_balance` then waits for the money.
+
+```bash
+claude mcp add gasmoney -- npx -y gasmoney mcp                  # Claude Code
+claude plugin marketplace add CrankingAI/gasmoney               # or the plugin: MCP server + skill
+claude plugin install gasmoney@gasmoney
+```
+
+Other MCP clients: command `npx`, args `["-y", "gasmoney", "mcp"]`. Agents with a shell can
+use the skill in [skills/gasmoney/SKILL.md](skills/gasmoney/SKILL.md) instead: it teaches
+`gm --json`.
+
+## GitHub Action
+
+Fund an address in CI from the Coinbase CDP faucet API (no browser), and wait until it lands:
+
+```yaml
+- uses: CrankingAI/gasmoney@v1
+  id: gas
+  with:
+    chain: base-sepolia          # also ethereum-sepolia, ethereum-hoodi, solana-devnet
+    token: usdc                  # eth, usdc, eurc, sol; empty = gas token
+    address: ${{ vars.TEST_WALLET }}
+    claims: 1                    # 1 USDC or 0.0001 ETH per claim; 10 USDC/day per key
+    cdp-api-key-id: ${{ secrets.CDP_API_KEY_ID }}
+    cdp-api-key-secret: ${{ secrets.CDP_API_KEY_SECRET }}
+- run: echo "got $AMOUNT, balance $BALANCE, tx $TX"
+  env:   # pass outputs through env, not ${{ }} inside the script
+    AMOUNT: ${{ steps.gas.outputs.amount }}
+    BALANCE: ${{ steps.gas.outputs.balance }}
+    TX: ${{ steps.gas.outputs.tx }}
+```
+
+Create the key in the CDP Portal with every permission at None.
+
+## Website
+
+The catalog is also a static website, with a page that watches any address's balance from
+the browser while you use the faucets (no keys, no server): built by `npm run site`
+([site/](site/)), hosted on [Azure App Service Builder](https://builder.appservice.azure.com/)
+from [builder.yaml](builder.yaml) behind a Cloudflare proxy at **[gasmoney.dev](https://gasmoney.dev)**, and also served as
+[catalog.json](https://gasmoney.dev/catalog.json) and [llms.txt](https://gasmoney.dev/llms.txt) for
+agents. A daily workflow probes every faucet page and proposes an update to
+[data/faucet-health.json](data/faucet-health.json) when one stops answering; the site shows it.
 
 ## Keys
 
@@ -87,4 +142,6 @@ Faucet and token data, with sources and what's deprecated:
 npm run dev -- balance base-sepolia   # runs src/ directly (Node strips types)
 npm test                              # node:test, incl. the Web3 Secret Storage vector
 npm run typecheck
+npm run site                          # build the website into site/dist
+npm run check-faucets                 # probe every faucet page (writes data/faucet-health.json on change)
 ```
