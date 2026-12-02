@@ -120,6 +120,7 @@ export function catalogJson(now: Date, health?: FaucetHealth) {
     })),
     faucets: CATALOG,
     health: health ?? null,
+    install: INSTALL,
   };
 }
 
@@ -235,6 +236,37 @@ const ACTION = `- uses: CrankingAI/gasmoney@v1
     cdp-api-key-secret: \${{ secrets.CDP_API_KEY_SECRET }}
 - run: echo "tx \${{ steps.gas.outputs.tx }}, amount \${{ steps.gas.outputs.amount }}"`;
 
+/** Install commands: shown on the page, and in catalog.json for agents (get_gasmoney_info). */
+const INSTALL = {
+  requires: "Node.js 22.18 or later",
+  cli: "npm i -g gasmoney",
+  once: "npx gasmoney <command>",
+  quickStart: QUICK_START,
+  mcpServer: "claude mcp add gasmoney -- npx -y gasmoney mcp",
+  claudeCodePlugin: "claude plugin marketplace add CrankingAI/gasmoney\nclaude plugin install gasmoney@gasmoney",
+  githubAction: ACTION,
+};
+
+// ── WebMCP and origin trials ──────────────────────────────────────────────
+/** The page's WebMCP tools, read from site/webmcp.js so the page and llms.txt can't drift from it. */
+export function webmcpTools(): { name: string; title: string }[] {
+  const src = readFileSync(join(HERE, "webmcp.js"), "utf8");
+  return [...src.matchAll(/^ {4}name: "([a-z_]+)",\n {4}title: "([^"]+)",$/gm)].map((m) => ({ name: m[1]!, title: m[2]! }));
+}
+
+export interface OriginTrial {
+  browser: "chrome" | "edge";
+  feature: string;
+  origin: string;
+  token: string;
+  /** YYYY-MM-DD the token stops working. */
+  expires: string;
+}
+/** WebMCP origin-trial tokens (site/origin-trials.json): one per browser, each tied to one origin. */
+export function originTrials(file = join(HERE, "origin-trials.json")): OriginTrial[] {
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as OriginTrial[]) : [];
+}
+
 const FAVICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0b6b3a"/><path d="M16 5c-4.5 6.2-8 10.6-8 14.6a8 8 0 0 0 16 0C24 15.6 20.5 11.2 16 5z" fill="#fff"/><path d="M13 20.5a3.2 3.2 0 0 0 3 3" stroke="#0b6b3a" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
 `;
 
@@ -342,15 +374,27 @@ pre{margin:0;padding:.85rem 3.25rem .85rem 1rem;overflow:auto;background:var(--s
 .grid2{display:grid;gap:0 2rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr))}
 h3.sub{font-size:1.05rem;margin:1rem 0 .25rem}
 footer{padding-block:2rem;color:var(--muted);font-size:.9rem}
+.tools{padding-inline-start:1.2rem}
+.tools li{margin-block:.35rem}
+.tools .tags .pill{margin-inline-start:.4rem}
+.pill.called{background:var(--warn);color:var(--bg)}
+#webmcp-support[data-state=live]{color:var(--ok);font-weight:600}
+.agent-notice{position:fixed;inset:auto 1rem 1rem auto;margin:0;max-inline-size:min(24rem,calc(100vw - 2rem));padding:.75rem 1rem;border:2px solid var(--accent);border-radius:.6rem;background:var(--surface);color:var(--fg);box-shadow:0 .5rem 1.5rem rgb(0 0 0/.2);display:flex;gap:.75rem;align-items:center}
+.agent-notice[hidden],.agent-notice[popover]:not(:popover-open){display:none}
+.agent-notice p{margin:0}
+.agent-notice .btn{min-block-size:44px;padding:.4rem .9rem}
+@media (prefers-reduced-motion:no-preference){.agent-notice:popover-open{animation:notice-in .2s ease-out}}
+@keyframes notice-in{from{opacity:0;translate:0 .5rem}}
 `;
 
-export function indexHtml(now: Date, health?: FaucetHealth): string {
+export function indexHtml(now: Date, health?: FaucetHealth, trials: OriginTrial[] = []): string {
   const chains = siteChains();
   const listed = chains.filter((c) => rowsFor(c).length);
   const unlisted = chains.filter((c) => !rowsFor(c).length);
   const shownFaucets = new Set(chains.flatMap((c) => rowsFor(c).map((r) => r.faucet.id)));
   const others = CATALOG.filter((f) => !shownFaucets.has(f.id));
   const checked = CATALOG.map((f) => f.checked).filter(Boolean).sort().at(-1);
+  const tools = webmcpTools();
   const testnetOptions = listed.map((c) => `<option value="${esc(c.slug)}"${c.slug === "base-sepolia" ? " selected" : ""}>${esc(c.name)}</option>`).join("");
 
   return `<!doctype html>
@@ -361,19 +405,22 @@ export function indexHtml(now: Date, health?: FaucetHealth): string {
 <meta name="color-scheme" content="light dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https:; base-uri 'none'; form-action 'self'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
+${trials.map((t) => `<meta http-equiv="origin-trial" content="${esc(t.token)}">`).join("\n")}
 <title>gasmoney: testnet faucets for every chain, and a CLI that uses them</title>
 <meta name="description" content="Which faucet funds which testnet and token: ${CATALOG.length} faucets across ${listed.length} testnets. Paste an address, open the faucets, watch the balance arrive. No keys, no wallet connect.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="application/json" href="catalog.json" title="gasmoney faucet catalog">
 <style>${CSS}</style>
-<script src="app.js" defer></script>
+<script type="module" src="app.js"></script>
+<script type="module" src="webmcp-status.js"></script>
+<script type="module" src="webmcp.js"></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-head">
 <div class="wrap">
 <a class="brand" href="./"><img src="favicon.svg" alt="" width="28" height="28">gasmoney</a>
-<nav aria-label="Main"><ul><li><a href="#fund">Fund an address</a></li><li><a href="#faucets">Faucets</a></li><li><a href="#install">Install</a></li><li><a href="${REPO}">GitHub</a></li></ul></nav>
+<nav aria-label="Main"><ul><li><a href="#fund">Fund an address</a></li><li><a href="#faucets">Faucets</a></li><li><a href="#install">Install</a></li><li><a href="#agents">Agents</a></li><li><a href="${REPO}">GitHub</a></li></ul></nav>
 </div>
 </header>
 <main id="main">
@@ -432,21 +479,31 @@ ${others.length ? `<section class="chain" aria-labelledby="h-other"><h3 id="h-ot
 <div class="grid2">
 <div>
 <h3 class="sub">CLI</h3>
-${codeBlock("c-install", "install command", "npm i -g gasmoney      # or run it once: npx gasmoney <command>")}
+${codeBlock("c-install", "install command", `${INSTALL.cli}      # or run it once: ${INSTALL.once}`)}
 <h3 class="sub">Quick start</h3>
-${codeBlock("c-quick", "quick start commands", QUICK_START)}
+${codeBlock("c-quick", "quick start commands", INSTALL.quickStart)}
 </div>
 <div>
 <h3 class="sub">MCP server (Claude Code, Claude Desktop, Cursor…)</h3>
-${codeBlock("c-mcp", "MCP setup command", "claude mcp add gasmoney -- npx -y gasmoney mcp")}
+${codeBlock("c-mcp", "MCP setup command", INSTALL.mcpServer)}
 <h3 class="sub">Claude Code plugin (skill + MCP)</h3>
-${codeBlock("c-plugin", "plugin install commands", "claude plugin marketplace add CrankingAI/gasmoney\nclaude plugin install gasmoney@gasmoney")}
+${codeBlock("c-plugin", "plugin install commands", INSTALL.claudeCodePlugin)}
 <h3 class="sub">GitHub Action: fund a test wallet in CI</h3>
 <p class="hint">Claims from the Coinbase CDP faucet by API; outputs <code>tx</code> and <code>amount</code>.</p>
-${codeBlock("c-action", "GitHub Action YAML", ACTION)}
+${codeBlock("c-action", "GitHub Action YAML", INSTALL.githubAction)}
 </div>
 </div>
-<p>For agents: <a href="llms.txt">llms.txt</a> and the full <a href="catalog.json">catalog.json</a> (chains, token addresses, RPCs, faucets, limits).</p>
+</section>
+
+<section class="block" id="agents" aria-labelledby="agents-h">
+<h2 id="agents-h">For AI agents</h2>
+<p class="lede">This page registers <a href="https://github.com/webmachinelearning/webmcp">WebMCP</a> tools, so an AI agent in your browser can look up faucets, read balances and start the watcher above without scraping the page. Each one is read-only apart from filling in this page's form, and none needs a key. When an agent calls one, the tool's name shows here and in the corner of the page; its arguments are never shown.</p>
+<p id="webmcp-support" class="muted" data-state="checking">This needs JavaScript; without it, agents can still read <a href="llms.txt">llms.txt</a> and <a href="catalog.json">catalog.json</a>.</p>
+<ul class="tools" id="webmcp-tools">
+${tools.map((t) => `<li data-tool="${esc(t.name)}"><code>${esc(t.name)}</code>: ${esc(t.title)}<span class="tags"></span></li>`).join("\n")}
+</ul>
+<p class="hint">Try a tool from DevTools, in any browser: <code>await gmTool("find_faucets", { chain: "base-sepolia", token: "usdc" })</code></p>
+<p>Agents outside a browser: <a href="llms.txt">llms.txt</a>, the full <a href="catalog.json">catalog.json</a> (chains, token addresses, RPCs, faucets, limits, install commands), and the <a href="#install">MCP server</a>, which also creates wallets and claims by API.</p>
 </section>
 </div>
 </main>
@@ -454,8 +511,14 @@ ${codeBlock("c-action", "GitHub Action YAML", ACTION)}
 <div class="wrap">
 <p>gasmoney ${esc(VERSION)} · built <time datetime="${now.toISOString()}">${now.toISOString().slice(0, 10)}</time> · <a href="${REPO}">source on GitHub</a> · MIT</p>
 <p>Testnet tokens have no value. Faucets change often; amounts and gates were checked by hand and may have moved since. This site has no cookies, analytics or third-party scripts.</p>
+<p id="webmcp-line"></p>
 </div>
 </footer>
+<div id="agent-notice" class="agent-notice" popover="manual" role="region" aria-label="AI agent activity" hidden>
+<p id="agent-notice-text"></p>
+<button type="button" class="btn secondary" id="agent-notice-dismiss">Dismiss</button>
+</div>
+<div id="webmcp-live" class="visually-hidden" aria-live="polite"></div>
 </body>
 </html>
 `;
@@ -485,6 +548,12 @@ Site: ${SITE_URL} · version ${VERSION}, generated ${now.toISOString()}. Source:
 - Claude Code plugin: \`claude plugin marketplace add CrankingAI/gasmoney\`, then \`claude plugin install gasmoney@gasmoney\`.
 - GitHub Action: \`uses: CrankingAI/gasmoney@v1\` with inputs chain, token, address, claims, cdp-api-key-id, cdp-api-key-secret; outputs tx, amount.
 
+## In the browser (WebMCP)
+
+The page at ${SITE_URL} registers these tools with document.modelContext (and navigator.modelContext) for in-browser agents. They are keyless and read-only, except that watch_address fills in the page's own form.
+
+${webmcpTools().map((t) => `- ${t.name}: ${t.title}`).join("\n")}
+
 ## Faucets by testnet
 
 ${lines.join("\n")}
@@ -496,22 +565,31 @@ export interface BuildOptions {
   now?: Date;
   /** Path to faucet-health.json; default data/faucet-health.json at the repo root. */
   healthFile?: string;
+  /** Path to origin-trials.json; default site/origin-trials.json. */
+  originTrialsFile?: string;
 }
+
+const SCRIPTS = ["app.js", "lib.js", "webmcp.js", "webmcp-status.js"];
 
 export function buildSite(outDir: string, o: BuildOptions = {}): string[] {
   const now = o.now ?? new Date();
   const health = readHealth(o.healthFile ?? join(ROOT, "data", "faucet-health.json"));
+  const trials = originTrials(o.originTrialsFile);
+  const soon = Date.now() + 30 * 86_400_000;
+  for (const t of trials) {
+    if (Date.parse(t.expires) < soon) process.stderr.write(`warning: the ${t.browser} origin-trial token for ${t.origin} expires ${t.expires}\n`);
+  }
   mkdirSync(outDir, { recursive: true });
   const files: Record<string, string> = {
-    "index.html": indexHtml(now, health),
+    "index.html": indexHtml(now, health, trials),
     "catalog.json": JSON.stringify(catalogJson(now, health), null, 2) + "\n",
     "llms.txt": llmsTxt(now),
     "favicon.svg": FAVICON,
     "health.txt": "OK\n",
   };
   for (const [name, body] of Object.entries(files)) writeFileSync(join(outDir, name), body);
-  copyFileSync(join(HERE, "app.js"), join(outDir, "app.js"));
-  return [...Object.keys(files), "app.js"];
+  for (const f of SCRIPTS) copyFileSync(join(HERE, f), join(outDir, f));
+  return [...Object.keys(files), ...SCRIPTS];
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

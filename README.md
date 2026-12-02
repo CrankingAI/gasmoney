@@ -108,7 +108,9 @@ the browser while you use the faucets (no keys, no server): built by `npm run si
 ([site/](site/)), hosted on [Azure App Service Builder](https://builder.appservice.azure.com/)
 from [builder.yaml](builder.yaml) at **[gasmoney.dev](https://gasmoney.dev)**, and also served as
 [catalog.json](https://gasmoney.dev/catalog.json) and [llms.txt](https://gasmoney.dev/llms.txt) for
-agents. Builder's preview has no custom domains yet, so for now gasmoney.dev is a Cloudflare
+agents. The page also registers [WebMCP](https://github.com/webmachinelearning/webmcp) tools
+(`list_testnets`, `find_faucets`, `get_balance`, `watch_address`, `get_gasmoney_info`) for
+AI agents in the browser, and shows the visitor each one an agent calls. Builder's preview has no custom domains yet, so for now gasmoney.dev is a Cloudflare
 redirect rule (302, path kept) to the app's own address. A daily workflow probes every faucet page and proposes an update to
 [data/faucet-health.json](data/faucet-health.json) when one stops answering; the site shows it.
 

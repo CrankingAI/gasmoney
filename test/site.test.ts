@@ -16,7 +16,7 @@ function build(healthFile?: string) {
 
 test("site build writes every file, and catalog.json carries chains and faucets", () => {
   const { out, files, read } = build();
-  for (const f of ["index.html", "app.js", "catalog.json", "llms.txt", "favicon.svg", "health.txt"]) {
+  for (const f of ["index.html", "app.js", "lib.js", "webmcp.js", "webmcp-status.js", "catalog.json", "llms.txt", "favicon.svg", "health.txt"]) {
     assert.ok(files.includes(f), f);
     assert.ok(existsSync(join(out, f)), f);
   }
@@ -35,7 +35,8 @@ test("every faucet in catalog.json appears in index.html, and catalog text is es
   const { read } = build();
   const html = read("index.html");
   for (const f of JSON.parse(read("catalog.json")).faucets as { id: string }[]) assert.ok(html.includes(`data-faucet="${f.id}"`), f.id);
-  assert.equal(html.match(/<script/g)?.length, 1, "only the app.js script tag");
+  const scripts = html.match(/<script[^>]*>/g) ?? [];
+  assert.deepEqual(scripts, ['<script type="module" src="app.js">', '<script type="module" src="webmcp-status.js">', '<script type="module" src="webmcp.js">'], "external module scripts only (the CSP has no 'unsafe-inline')");
   assert.doesNotMatch(html, /\son[a-z]+=/i, "no inline event handlers (the CSP blocks them)");
   assert.equal(esc(`<script>alert("x")</script>&'`), "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;");
   assert.equal(safeHref("javascript:alert(1)"), undefined);

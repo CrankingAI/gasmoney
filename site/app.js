@@ -1,6 +1,7 @@
 // gasmoney site: the "Fund an address" tool, the faucet filter, and copy buttons.
 // Keyless: it only reads public balances over each chain's public JSON-RPC.
-"use strict";
+// A module: webmcp.js imports `page` to drive the same watcher an agent asks for.
+import { addressError, faucetUrl, faucetsFor, formatUnits, loadCatalog, readBalance, resolveToken } from "./lib.js";
 
 const $ = (id) => document.getElementById(id);
 const POLL_MS = 6000;
@@ -107,77 +108,16 @@ function setupFilter() {
   if (input.value) apply();
 }
 
-// ── Amounts ───────────────────────────────────────────────────────────────
-function formatUnits(raw, decimals, maxFraction = 6) {
-  const neg = raw < 0n;
-  const v = neg ? -raw : raw;
-  const base = 10n ** BigInt(decimals);
-  const whole = v / base;
-  let frac = (v % base).toString().padStart(decimals, "0").slice(0, maxFraction).replace(/0+$/, "");
-  if (!frac && v % base !== 0n) frac = "0".repeat(maxFraction - 1) + "1";
-  return `${neg ? "-" : ""}${whole.toLocaleString("en-US")}${frac ? "." + frac : ""}`;
-}
-
-// ── RPC reads ─────────────────────────────────────────────────────────────
-async function rpc(url, method, params) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    signal: AbortSignal.timeout(12000),
-    referrerPolicy: "no-referrer",
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const body = await res.json();
-  if (body.error) throw new Error(body.error.message || "RPC error");
-  return body.result;
-}
-
-async function readBalance(chain, token, address) {
-  if (chain.family === "solana") {
-    if (!token.address) {
-      const r = await rpc(chain.rpc, "getBalance", [address, { commitment: "confirmed" }]);
-      return BigInt(r.value);
-    }
-    const r = await rpc(chain.rpc, "getTokenAccountsByOwner", [address, { mint: token.address }, { encoding: "jsonParsed", commitment: "confirmed" }]);
-    return r.value.reduce((sum, a) => sum + BigInt(a.account.data.parsed.info.tokenAmount.amount), 0n);
-  }
-  if (!token.address) return BigInt(await rpc(chain.rpc, "eth_getBalance", [address, "latest"]));
-  const data = "0x70a08231" + address.slice(2).toLowerCase().padStart(64, "0");
-  const out = await rpc(chain.rpc, "eth_call", [{ to: token.address, data }, "latest"]);
-  return out && out !== "0x" ? BigInt(out) : 0n;
-}
-
 // ── Fund tool ─────────────────────────────────────────────────────────────
-const EVM_ADDR = /^0x[0-9a-fA-F]{40}$/;
-const SOL_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-
-function fillUrl(tpl, chain, symbol, address) {
-  return tpl
-    .replaceAll("{address}", encodeURIComponent(address))
-    .replaceAll("{chainId}", String(chain.chainId ?? ""))
-    .replaceAll("{chain}", encodeURIComponent(chain.slug))
-    .replaceAll("{token}", encodeURIComponent(symbol));
-}
-
-function faucetsFor(catalog, chain, token) {
-  const isNative = !token.address;
-  return catalog.faucets
-    .map((f) => ({ f, d: f.drips.find((d) => d.chain === chain.slug && (d.token === token.symbol || (isNative && d.token === "NATIVE"))) }))
-    .filter((x) => x.d)
-    .sort((a, b) => a.f.friction - b.f.friction || a.f.name.localeCompare(b.f.name));
-}
-
 async function setupFund() {
   const form = $("fund-form");
-  if (!form) return;
+  if (!form) return undefined;
   let catalog;
   try {
-    const res = await fetch("catalog.json");
-    catalog = await res.json();
+    catalog = await loadCatalog();
   } catch {
     $("address-error").textContent = "Couldn't load catalog.json; reload the page to try again.";
-    return;
+    return undefined;
   }
   const chainSel = $("chain");
   const tokenSel = $("token");
@@ -186,6 +126,7 @@ async function setupFund() {
   const stopBtn = $("stop");
   const bySlug = new Map(catalog.chains.map((c) => [c.slug, c]));
   const hasFaucet = (c, t) => faucetsFor(catalog, c, t).length > 0;
+  const onPage = (slug) => [...chainSel.options].some((o) => o.value === slug);
 
   function fillTokens(selected) {
     const chain = bySlug.get(chainSel.value);
@@ -202,12 +143,7 @@ async function setupFund() {
   chainSel.addEventListener("change", () => fillTokens());
 
   function validate() {
-    const chain = bySlug.get(chainSel.value);
-    const v = addr.value.trim();
-    let msg = "";
-    if (!v) msg = "Enter the address to fund.";
-    else if (chain.family === "solana" && !SOL_ADDR.test(v)) msg = "That isn't a Solana address: expected 32–44 base58 characters.";
-    else if (chain.family !== "solana" && !EVM_ADDR.test(v)) msg = "That isn't an EVM address: expected 0x followed by 40 hex characters.";
+    const msg = addressError(bySlug.get(chainSel.value), addr.value.trim());
     err.textContent = msg;
     addr.setAttribute("aria-invalid", msg ? "true" : "false");
     return !msg;
@@ -233,12 +169,11 @@ async function setupFund() {
   async function start(fromClick) {
     if (!validate()) {
       addr.focus();
-      return;
+      return false;
     }
     stop("");
     const chain = bySlug.get(chainSel.value);
-    const symbol = tokenSel.value || chain.native.symbol;
-    const token = symbol === chain.native.symbol ? chain.native : chain.tokens.find((t) => t.symbol === symbol);
+    const token = resolveToken(chain, tokenSel.value);
     const address = addr.value.trim();
     const params = new URLSearchParams({ chain: chain.slug, token: token.symbol.toLowerCase(), address });
     history.replaceState(null, "", `?${params}#fund`);
@@ -262,9 +197,8 @@ async function setupFund() {
       ...(found.length
         ? found.map(({ f, d }) => {
             const li = document.createElement("li");
-            const url = fillUrl(f.urlByChain?.[chain.slug] ?? f.url, chain, token.symbol, address);
             const a = document.createElement("a");
-            a.href = /^https:\/\//.test(url) ? url : "#";
+            a.href = faucetUrl(f, chain, token, address) ?? "#";
             a.target = "_blank";
             a.rel = "noopener noreferrer";
             a.textContent = f.name;
@@ -316,6 +250,7 @@ async function setupFund() {
       w.timer = setTimeout(poll, w.fails ? Math.min(POLL_MS * 2 ** w.fails, 60000) : POLL_MS);
     }
     poll();
+    return true;
   }
 
   form.addEventListener("submit", (e) => {
@@ -326,13 +261,32 @@ async function setupFund() {
   // Deep link: ?chain=base-sepolia&token=usdc&address=0x…
   const q = new URLSearchParams(location.search);
   const qc = q.get("chain");
-  if (qc && bySlug.has(qc) && [...chainSel.options].some((o) => o.value === qc)) chainSel.value = qc;
+  if (qc && bySlug.has(qc) && onPage(qc)) chainSel.value = qc;
   fillTokens(q.get("token") ?? undefined);
   if (q.get("address")) {
     addr.value = q.get("address");
     start(false);
   }
+
+  return {
+    /** Fill the form and start watching, as if the visitor had submitted it (no clipboard). */
+    async watch(slug, symbol, address) {
+      const chain = bySlug.get(slug);
+      if (!chain || !onPage(slug)) return { ok: false, error: `This page's watcher has no testnet "${slug}". Call list_testnets for the slugs it accepts.` };
+      const token = resolveToken(chain, symbol);
+      if (!token) return { ok: false, error: `${chain.name} has no token "${symbol}". Tokens: ${[chain.native, ...chain.tokens].map((t) => t.symbol).join(", ")}.` };
+      const msg = addressError(chain, address);
+      if (msg) return { ok: false, error: msg };
+      chainSel.value = slug;
+      fillTokens(token.address ? token.symbol : undefined);
+      addr.value = address;
+      if (!(await start(false))) return { ok: false, error: err.textContent || "The form refused that address." };
+      $("fund").scrollIntoView({ block: "start" });
+      return { ok: true, chain, token };
+    },
+  };
 }
 
 setupFilter();
-setupFund();
+/** The page's watcher, for webmcp.js. Resolves to undefined when catalog.json didn't load. */
+export const page = setupFund();
