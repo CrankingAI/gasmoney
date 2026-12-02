@@ -10,6 +10,6 @@
   ],
   "vars": {
     // App Service Builder's service-provided URL for the 'gasmoney' app
-    "ORIGIN": "https://REPLACE-WITH-BUILDER-URL"
+    "ORIGIN": "https://gasmoney-3ca3f155.app.westus2.builderapps.dev"
   }
 }
