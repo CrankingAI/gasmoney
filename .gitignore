@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.DS_Store
+
+# API keys and env files: never commit
+cdp_api_key*.json
+.env
+.env.*
