@@ -11,13 +11,11 @@ docs/
 .env.*
 cdp_api_key*.json
 *.log
-proxy/
 
 .npmrc
 .dev.vars
 *.pem
 *.key
-.wrangler/
 scripts/
 plugin/
 skills/

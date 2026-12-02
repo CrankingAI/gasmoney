@@ -22,7 +22,8 @@ import type { Faucet } from "../src/faucets/types.ts";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "..");
 export const REPO = "https://github.com/CrankingAI/gasmoney";
-/** Public address of the site: gasmoney.dev, proxied by Cloudflare to App Service Builder. */
+/** Public address of the site. gasmoney.dev redirects (302, path kept) to the App Service Builder
+ *  URL until Builder supports custom domains; then it will serve the site directly. */
 export const SITE_URL = process.env.GM_SITE_URL ?? "https://gasmoney.dev";
 
 // ── Escaping ──────────────────────────────────────────────────────────────
@@ -362,7 +363,6 @@ export function indexHtml(now: Date, health?: FaucetHealth): string {
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>gasmoney: testnet faucets for every chain, and a CLI that uses them</title>
 <meta name="description" content="Which faucet funds which testnet and token: ${CATALOG.length} faucets across ${listed.length} testnets. Paste an address, open the faucets, watch the balance arrive. No keys, no wallet connect.">
-<link rel="canonical" href="${SITE_URL}/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="alternate" type="application/json" href="catalog.json" title="gasmoney faucet catalog">
 <style>${CSS}</style>

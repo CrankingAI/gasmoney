@@ -106,9 +106,10 @@ Create the key in the CDP Portal with every permission at None.
 The catalog is also a static website, with a page that watches any address's balance from
 the browser while you use the faucets (no keys, no server): built by `npm run site`
 ([site/](site/)), hosted on [Azure App Service Builder](https://builder.appservice.azure.com/)
-from [builder.yaml](builder.yaml) behind a Cloudflare proxy at **[gasmoney.dev](https://gasmoney.dev)**, and also served as
+from [builder.yaml](builder.yaml) at **[gasmoney.dev](https://gasmoney.dev)**, and also served as
 [catalog.json](https://gasmoney.dev/catalog.json) and [llms.txt](https://gasmoney.dev/llms.txt) for
-agents. A daily workflow probes every faucet page and proposes an update to
+agents. Builder's preview has no custom domains yet, so for now gasmoney.dev is a Cloudflare
+redirect rule (302, path kept) to the app's own address. A daily workflow probes every faucet page and proposes an update to
 [data/faucet-health.json](data/faucet-health.json) when one stops answering; the site shows it.
 
 ## Keys
