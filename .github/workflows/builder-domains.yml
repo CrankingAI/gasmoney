@@ -1,0 +1,77 @@
+name: builder custom domains
+
+# App Service Builder doesn't support custom domains yet ("Not supported in this preview" on
+# its limits page), so gasmoney.dev is a Cloudflare redirect rule to the Builder URL. Once a
+# week, read Builder's limits page and release notes. When custom domains appear, open an
+# issue with the move-over checklist. Nothing else changes: the move is done by hand.
+
+on:
+  schedule:
+    - cron: "41 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+defaults:
+  run:
+    shell: bash # -eo pipefail: a failed download fails the run instead of reading as empty
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read Builder's docs
+        id: read
+        run: |
+          base=https://builder.appservice.azure.com
+          text() { curl -fsSL --retry 3 "$1" | sed 's/<[^>]*>/ /g' | tr -s ' \n' ' '; }
+          limits="$(text "$base/docs/reference/limits/")"
+          notes="$(text "$base/blog/release-notes.html")"
+          if grep -qi 'Custom domains Not supported' <<<"$limits" && ! grep -qi 'custom domain' <<<"$notes"; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "Builder still lists custom domains as not supported." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # Changed, or the limits page no longer has that row: either way a person should look.
+          {
+            echo "From $base/docs/reference/limits/:"
+            echo
+            grep -oiE '.{0,200}custom domain.{0,200}' <<<"$limits" | sed 's/^/> /' || echo "> (no \"custom domain\" text on the limits page any more)"
+            echo
+            echo "From $base/blog/release-notes.html:"
+            echo
+            grep -oiE '.{0,200}custom domain.{0,200}' <<<"$notes" | sed 's/^/> /' || echo "> (no mention)"
+          } > "$RUNNER_TEMP/evidence.md"
+          cat "$RUNNER_TEMP/evidence.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+
+      - name: Open the move-over issue
+        if: steps.read.outputs.found == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Builder may support custom domains now: move gasmoney.dev off the redirect"
+        run: |
+          if [ -n "$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number')" ]; then
+            echo "An issue is already open." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cat > "$RUNNER_TEMP/body.md" <<'EOF'
+          The weekly check found that Builder's docs changed what they say about custom domains. Check that support is real before starting.
+
+          EOF
+          cat "$RUNNER_TEMP/evidence.md" >> "$RUNNER_TEMP/body.md"
+          cat >> "$RUNNER_TEMP/body.md" <<'EOF'
+
+          ## Move-over checklist
+
+          - [ ] Read how Builder custom domains work (DNS records, certificates, apex support) and whether the `builder` CLI has a command for it.
+          - [ ] Add `gasmoney.dev` and `www.gasmoney.dev` to the Builder app, and point Cloudflare DNS at Builder (replacing the proxied `AAAA 100::` records).
+          - [ ] Delete the Cloudflare redirect rule once gasmoney.dev serves from Builder directly.
+          - [ ] Register the Chrome and Edge WebMCP origin trials for `https://gasmoney.dev` and put both tokens in `site/origin-trials.json`.
+          - [ ] Restore the canonical link and `SITE_URL` in `site/build.ts`.
+          - [ ] Update the README's Website section and ADR 0005, which describe the redirect.
+          - [ ] Delete this workflow (`.github/workflows/builder-domains.yml`).
+          EOF
+          gh issue create --title "$TITLE" --body-file "$RUNNER_TEMP/body.md"
