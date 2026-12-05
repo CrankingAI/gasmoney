@@ -8,13 +8,35 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildSite, originTrials, webmcpTools } from "../site/build.ts";
 
-type Tool = { name: string; description: string; inputSchema: { required?: string[]; properties: Record<string, unknown> }; execute: (args?: unknown, ctx?: unknown) => Promise<any> };
+type Schema = { type?: string; const?: unknown; anyOf?: Schema[]; properties?: Record<string, Schema>; required?: string[]; items?: Schema };
+type Tool = { name: string; description: string; inputSchema: { required?: string[]; properties: Record<string, unknown> }; outputSchema?: Schema; annotations?: { readOnlyHint?: boolean }; execute: (args?: unknown, ctx?: unknown) => Promise<any> };
+
+/** The JSON Schema subset the tools use; returns where `v` breaks `s`, or "" when it fits. */
+function misfit(s: Schema, v: unknown, at = "result"): string {
+  if (s.anyOf) return s.anyOf.some((b) => !misfit(b, v, at)) ? "" : `${at} matches no anyOf branch: ${s.anyOf.map((b) => misfit(b, v, at)).join(" | ")}`;
+  if ("const" in s && v !== s.const) return `${at} is ${JSON.stringify(v)}, not ${JSON.stringify(s.const)}`;
+  const kind = Array.isArray(v) ? "array" : Number.isInteger(v) ? "integer" : typeof v;
+  if (s.type && s.type !== kind && !(s.type === "number" && kind === "integer")) return `${at} is ${kind}, not ${s.type}`;
+  if (s.items && Array.isArray(v)) return v.map((x, i) => misfit(s.items!, x, `${at}[${i}]`)).find(Boolean) ?? "";
+  if (s.properties && v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    for (const k of s.required ?? []) if (!(k in o)) return `${at}.${k} is missing`;
+    for (const [k, ps] of Object.entries(s.properties)) if (o[k] !== undefined) {
+      const m = misfit(ps, o[k], `${at}.${k}`);
+      if (m) return m;
+    }
+  }
+  return "";
+}
+/** What an agent receives: the result after the browser's JSON round trip. */
+const wire = (v: unknown) => JSON.parse(JSON.stringify(v));
 
 const out = mkdtempSync(join(tmpdir(), "gm-webmcp-"));
 buildSite(out, { now: new Date("2026-12-01T12:00:00Z"), healthFile: join(out, "none.json") });
 const catalog = readFileSync(join(out, "catalog.json"), "utf8");
 
 const registered: Tool[] = [];
+const waitedFor: Promise<unknown>[] = [];
 const bridged: Tool[] = [];
 const events: { type: string; detail: any }[] = [];
 const rpcCalls: { url: string; method: string; signal?: AbortSignal }[] = [];
@@ -30,7 +52,10 @@ before(async () => {
   stub("window", globalThis);
   stub("location", new URL("https://gasmoney.test/"));
   stub("document", {
-    modelContext: { registerTool: async (t: Tool) => void registered.push(t) },
+    modelContext: {
+      registerTool: async (t: Tool) => void registered.push(t),
+      waitForToolsUntil: (p: Promise<unknown>) => void waitedFor.push(p),
+    },
     getElementById: () => null,
     querySelectorAll: () => [],
     addEventListener() {},
@@ -84,10 +109,15 @@ test("every tool registers into document.modelContext and a separate navigator.m
   assert.equal(names.length, 5);
   const ready = events.find((e) => e.type === "gasmoney:webmcp-ready");
   assert.equal(ready?.detail.registered, true);
+  assert.equal(waitedFor.length, 1, "agents are told to wait for the first registration");
   for (const t of registered) {
     assert.ok(t.description.length > 40, t.name);
     assert.equal(typeof t.execute, "function");
     for (const k of t.inputSchema.required ?? []) assert.ok(k in t.inputSchema.properties, `${t.name}.${k}`);
+    // Descriptions say what and when; parameters live in inputSchema.
+    for (const k of Object.keys(t.inputSchema.properties)) assert.doesNotMatch(t.description, new RegExp("`" + k + "`"), `${t.name} names its own ${k}`);
+    assert.equal(typeof t.annotations?.readOnlyHint, "boolean", t.name);
+    if (t.outputSchema) assert.equal(misfit(t.outputSchema, { ok: false, error: "x" }), "", `${t.name} admits the error shape`);
   }
 });
 
@@ -101,8 +131,8 @@ test("find_faucets returns plain values, easiest first, with the address filled 
   const frictions = r.faucets.map((f: { friction: number }) => f.friction);
   assert.deepEqual(frictions, [...frictions].sort((a, b) => a - b));
   assert.ok(r.faucets.every((f: { url?: string }) => !f.url || f.url.startsWith("https://")));
-  assert.equal(JSON.parse(JSON.stringify(r)).ok, true, "JSON-serializable, no MCP envelope");
-  assert.equal(r.content, undefined);
+  assert.equal(misfit(tool("find_faucets").outputSchema!, wire(r)), "");
+  assert.equal(r.content, undefined, "no MCP envelope");
 });
 
 test("caller-fixable mistakes come back as values, never thrown", async () => {
@@ -120,6 +150,8 @@ test("caller-fixable mistakes come back as values, never thrown", async () => {
   assert.equal(noArgs.ok, false);
   const noPage = await tool("watch_address").execute({ chain: "base-sepolia", address: "0x" + "1".repeat(40) });
   assert.equal(noPage.ok, false, "no page form in this fake DOM");
+  for (const [name, r] of [["find_faucets", unknown], ["find_faucets", mainnet], ["get_balance", badToken], ["get_balance", badAddr], ["watch_address", noPage]] as const)
+    assert.equal(misfit(tool(name).outputSchema!, wire(r)), "", `${name} error fits its outputSchema`);
 });
 
 test("get_balance reads the RPC, returns an exact decimal, and honors the stop signal", async () => {
@@ -130,12 +162,12 @@ test("get_balance reads the RPC, returns an exact decimal, and honors the stop s
   assert.equal(r.balance, "1.5");
   assert.equal(r.baseUnits, "1500000");
   assert.equal(rpcCalls.at(-1)!.method, "eth_call");
+  assert.equal(misfit(tool("get_balance").outputSchema!, wire(r)), "");
 
+  // A cancelled call is re-thrown, not dressed up as a result.
   const stop = new AbortController();
   stop.abort();
-  const cancelled = await tool("get_balance").execute({ chain: "base-sepolia", address: addr }, { signal: stop.signal });
-  assert.equal(cancelled.ok, false);
-  assert.equal(cancelled.cancelled, true);
+  await assert.rejects(tool("get_balance").execute({ chain: "base-sepolia", address: addr }, { signal: stop.signal }), { name: "AbortError" });
 });
 
 test("every call is announced by tool name only, never its arguments", () => {
@@ -149,6 +181,8 @@ test("list_testnets filters, and get_gasmoney_info carries the install commands"
   const sol = await tool("list_testnets").execute({ query: "solana" });
   assert.ok(sol.testnets.length >= 1);
   assert.ok(sol.testnets.every((t: { family: string }) => t.family === "solana"));
+  const all = await tool("list_testnets").execute({});
+  assert.equal(misfit(tool("list_testnets").outputSchema!, wire(all)), "");
   const info = await tool("get_gasmoney_info").execute({});
   assert.match(info.install.mcpServer, /npx -y gasmoney mcp/);
   assert.match(info.install.githubAction, /CrankingAI\/gasmoney@v1/);

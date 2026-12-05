@@ -11,8 +11,8 @@ function hintForThisBrowser() {
   const brands = (navigator.userAgentData?.brands ?? []).map((b) => b.brand).join(" ");
   const ua = navigator.userAgent;
   if (/iPhone|iPad|iPod/.test(ua)) return "Every iOS browser runs on WebKit, and WebKit has no WebMCP yet.";
-  if (/Edg\//.test(ua) || /Microsoft Edge/.test(brands)) return "In Edge, search edge://flags for “WebMCP” and enable it, then reload.";
-  if (/Chrome\//.test(ua) && !/Firefox\//.test(ua)) return "Desktop Chrome has WebMCP behind an origin trial; to try it here, search chrome://flags for “WebMCP”, enable it, then reload.";
+  if (/Edg\//.test(ua) || /Microsoft Edge/.test(brands)) return "In Edge 146 or later, turn on edge://flags/#enable-webmcp-testing, then reload.";
+  if (/Chrome\//.test(ua) && !/Firefox\//.test(ua)) return "In Chrome 146 or later, turn on chrome://flags/#enable-webmcp-testing, then reload.";
   return "Firefox and Safari have no WebMCP yet.";
 }
 

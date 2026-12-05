@@ -3,10 +3,15 @@
 // each tool call (window.__gasmoneyWebMCP and gasmoney:webmcp-* events), and
 // webmcp-status.js shows that to the human. Patterns from devpartners.com/webmcp.js.
 //
-// - Registers into document.modelContext AND navigator.modelContext when they differ (a
-//   bridge extension's registry can be separate), and keeps watching ~10 s for late ones.
+// - Registers into document.modelContext, and into navigator.modelContext when that is a
+//   different object: Chromium deprecated it in 150, but bridge extensions still inject their
+//   own registry there. Keeps watching ~10 s for contexts that arrive late.
 // - execute() returns plain JSON values and returns, never throws, errors an agent can fix:
-//   Chromium replaces a thrown message with a generic failure.
+//   Chromium replaces a thrown message with a generic failure. The one exception is a
+//   cancelled call, which is re-thrown, as the WebMCP guidance requires.
+// - Descriptions say what a tool does and when to use it; inputs and results are described
+//   in inputSchema and outputSchema, and each outputSchema admits the error shape so an agent
+//   that validates results still sees the message.
 // - The tools exist without WebMCP too: `await gmTool("find_faucets", {chain: "base-sepolia"})`
 //   in DevTools runs exactly what an agent would.
 // - Keyless and read-only: nothing here sends anything except public RPC reads.
@@ -96,19 +101,79 @@ function faucetJson(catalog, chain, token, f, d, address) {
   };
 }
 
+// ── Result shapes (outputSchema) ──────────────────────────────────────────
+const ERROR_RESULT = {
+  type: "object",
+  properties: { ok: { const: false }, error: { type: "string", description: "What went wrong and how to fix the call." } },
+  required: ["ok", "error"],
+};
+const orError = (success) => ({ anyOf: [success, ERROR_RESULT] });
+const TOKEN_SHAPE = {
+  type: "object",
+  properties: {
+    symbol: { type: "string", description: "Pass as `token` to the other tools." },
+    decimals: { type: "integer" },
+    address: { type: "string", description: "Contract (EVM) or mint (Solana) address." },
+    native: { const: true, description: "The chain's gas token." },
+  },
+  required: ["symbol", "decimals"],
+};
+const FAUCET_SHAPE = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    name: { type: "string" },
+    url: { type: "string", description: "The faucet's page, address filled in when it takes one. Open it for the user." },
+    amount: { type: "string", description: "Typical drip, with the token symbol." },
+    friction: { type: "integer", description: "1 (easiest) to 5." },
+    frictionMeans: { type: "string" },
+    requires: { type: "array", items: { type: "string" }, description: "What the user must do or have: CAPTCHA, login, mainnet balance…" },
+    cooldown: { type: "string" },
+    notes: { type: "string" },
+    claimableByApi: { type: "object", description: "Present when the gasmoney CLI can claim it without a browser." },
+    linkCheck: { type: "object", description: "The latest automated check of the faucet's page." },
+    lastVerifiedByHand: { type: "string", description: "Date a person last confirmed the faucet works." },
+  },
+  required: ["id", "name", "friction", "requires"],
+};
+
 // ── Tools ─────────────────────────────────────────────────────────────────
 const definitions = [
   {
     name: "list_testnets",
     title: "List testnets",
     description:
-      "Use this to see which testnets gasmoney knows: slug (the id every other tool takes), name, chain id, " +
-      "gas token, other tokens with contract addresses, and how many faucets fund it. Optional `query` filters " +
-      "by slug, name or token symbol, e.g. \"base\", \"solana\", \"usdc\".",
+      "Lists the testnets gasmoney can fund, with their tokens and how many faucets fund each. Call it first " +
+      "when you don't know a testnet's slug, which the other tools take as `chain`.",
     inputSchema: {
       type: "object",
-      properties: { query: { type: "string", maxLength: 80, description: "Optional filter: words that must all appear in the slug, name or a token symbol." } },
+      properties: { query: { type: "string", maxLength: 80, description: "Words that must all appear in the slug, name or a token symbol, e.g. \"base\" or \"usdc\"." } },
     },
+    outputSchema: orError({
+      type: "object",
+      properties: {
+        ok: { const: true },
+        count: { type: "integer" },
+        testnets: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              slug: { type: "string", description: "Pass as `chain` to the other tools." },
+              name: { type: "string" },
+              family: { type: "string" },
+              chainId: { type: "integer" },
+              gasToken: { type: "string" },
+              tokens: { type: "array", items: TOKEN_SHAPE, description: "Tokens other than the gas token." },
+              faucets: { type: "integer", description: "How many faucets fund this testnet, across its tokens." },
+              explorer: { type: "string" },
+            },
+            required: ["slug", "name", "family", "gasToken", "tokens", "faucets"],
+          },
+        },
+      },
+      required: ["ok", "count", "testnets"],
+    }),
     annotations: { readOnlyHint: true },
     async execute(args) {
       const { catalog, error } = await catalogOrError();
@@ -138,19 +203,29 @@ const definitions = [
     name: "find_faucets",
     title: "Find faucets",
     description:
-      "Use this to find the faucets that fund a testnet token, easiest first: each faucet's page URL (with the " +
-      "address filled in when the faucet's URL takes one), drip amount, what it requires (CAPTCHA, login, " +
-      "mainnet balance…), cooldown, whether gasmoney can claim it by API, and the latest automated link check. " +
-      "Browser faucets need a human to finish them. `token` defaults to the gas token.",
+      "Finds the faucets that fund a token on a testnet, easiest first. Use it when the user needs testnet " +
+      "funds. Faucet pages need the user to finish them (CAPTCHA, login), so open them for the user rather " +
+      "than trying to complete them.",
     inputSchema: {
       type: "object",
       properties: {
         chain: { type: "string", maxLength: 80, description: "Testnet slug, e.g. base-sepolia (aliases, names and chain ids also work)." },
-        token: { type: "string", maxLength: 20, description: "Token symbol, e.g. USDC. Omit for the gas token." },
-        address: { type: "string", maxLength: 64, description: "Optional address to fund; fills it into faucet URLs that accept one." },
+        token: { type: "string", maxLength: 20, description: "Token symbol, e.g. USDC; the gas token when omitted." },
+        address: { type: "string", maxLength: 64, description: "The address to fund, filled into faucet URLs that accept one." },
       },
       required: ["chain"],
     },
+    outputSchema: orError({
+      type: "object",
+      properties: {
+        ok: { const: true },
+        chain: { type: "string" },
+        token: TOKEN_SHAPE,
+        faucets: { type: "array", items: FAUCET_SHAPE },
+        note: { type: "string", description: "What to do next." },
+      },
+      required: ["ok", "chain", "token", "faucets"],
+    }),
     annotations: { readOnlyHint: true },
     async execute(args) {
       const { catalog, error } = await catalogOrError();
@@ -177,18 +252,30 @@ const definitions = [
     name: "get_balance",
     title: "Read a balance",
     description:
-      "Use this to read an address's current balance of a testnet token from the chain's public RPC. Returns " +
-      "the exact amount as a decimal string and in base units. Read-only; public RPCs sometimes rate-limit, so " +
-      "wait a few seconds between calls.",
+      "Reads an address's current balance of a testnet token from the chain's public RPC. Use it to check " +
+      "whether a faucet drip has landed. Public RPCs rate-limit, so wait a few seconds between calls.",
     inputSchema: {
       type: "object",
       properties: {
         chain: { type: "string", maxLength: 80, description: "Testnet slug, e.g. base-sepolia." },
-        address: { type: "string", maxLength: 64, description: "EVM 0x address, or a Solana base58 address on Solana testnets." },
-        token: { type: "string", maxLength: 20, description: "Token symbol, e.g. USDC. Omit for the gas token." },
+        address: { type: "string", maxLength: 64, description: "An EVM 0x address, or a Solana base58 address on Solana testnets." },
+        token: { type: "string", maxLength: 20, description: "Token symbol, e.g. USDC; the gas token when omitted." },
       },
       required: ["chain", "address"],
     },
+    outputSchema: orError({
+      type: "object",
+      properties: {
+        ok: { const: true },
+        chain: { type: "string" },
+        address: { type: "string" },
+        token: TOKEN_SHAPE,
+        balance: { type: "string", description: "Exact decimal amount in whole tokens." },
+        baseUnits: { type: "string", description: "The same amount in the token's smallest unit." },
+        readAt: { type: "string", format: "date-time" },
+      },
+      required: ["ok", "chain", "address", "token", "balance", "baseUnits"],
+    }),
     annotations: { readOnlyHint: true },
     async execute(args, context) {
       const { catalog, error } = await catalogOrError();
@@ -213,7 +300,7 @@ const definitions = [
           readAt: new Date().toISOString(),
         };
       } catch (e) {
-        if (signal?.aborted) return { ok: false, cancelled: true, note: "Stopped by the user." };
+        if (signal?.aborted) throw e; // cancelled: re-thrown, not returned as an error value
         return { ok: false, error: `The ${c.chain.name} RPC didn't answer (${e.message}). Public RPCs rate-limit; try again in a few seconds.` };
       }
     },
@@ -222,20 +309,35 @@ const definitions = [
     name: "watch_address",
     title: "Watch an address on this page",
     description:
-      "Use this to show the user, on this page, the faucets for an address and a live balance that updates " +
-      "every few seconds until the drip lands (up to 30 minutes). It fills in and submits the page's \"Fund an " +
-      "address\" form; it sends nothing anywhere except public RPC balance reads. Returns the faucet list.",
+      "Shows the user, on this page, the faucets for an address and its balance, updated every few seconds " +
+      "until the drip lands (for up to 30 minutes). Use it when the user is on this page and wants to fund an " +
+      "address. It fills in the page's \"Fund an address\" form and sends nothing except public RPC balance reads.",
     inputSchema: {
       type: "object",
       properties: {
         chain: { type: "string", maxLength: 80, description: "Testnet slug, e.g. base-sepolia." },
         address: { type: "string", maxLength: 64, description: "The address to fund." },
-        token: { type: "string", maxLength: 20, description: "Token symbol, e.g. USDC. Omit for the gas token." },
+        token: { type: "string", maxLength: 20, description: "Token symbol, e.g. USDC; the gas token when omitted." },
       },
       required: ["chain", "address"],
     },
+    outputSchema: orError({
+      type: "object",
+      properties: {
+        ok: { const: true },
+        watching: {
+          type: "object",
+          properties: { chain: { type: "string" }, token: { type: "string" }, address: { type: "string" } },
+          required: ["chain", "token", "address"],
+        },
+        faucets: { type: "array", items: FAUCET_SHAPE },
+        note: { type: "string" },
+      },
+      required: ["ok", "watching", "faucets"],
+    }),
     annotations: { readOnlyHint: false },
-    async execute(args) {
+    async execute(args, context) {
+      const signal = abortSignalOf(context);
       const { catalog, error } = await catalogOrError();
       if (error) return error;
       const c = findTestnet(catalog, args?.chain);
@@ -245,6 +347,7 @@ const definitions = [
       const address = str(args?.address, 64);
       const ui = await page;
       if (!ui) return { ok: false, error: "This page's watcher didn't load. Use find_faucets and get_balance instead." };
+      signal?.throwIfAborted(); // stopped while the page loaded: don't start a watch nobody wants
       const r = await ui.watch(c.chain.slug, t.token.symbol, address);
       if (!r.ok) return r;
       return {
@@ -259,9 +362,9 @@ const definitions = [
     name: "get_gasmoney_info",
     title: "About gasmoney and how to install it",
     description:
-      "Use this to learn what gasmoney is and how to get it: the CLI (`gm`), the MCP server for Claude Code, " +
-      "Claude Desktop or Cursor, the Claude Code plugin, and the GitHub Action that funds a test wallet in CI. " +
-      "Returns install commands and the machine-readable files (catalog.json, llms.txt).",
+      "Describes gasmoney and how to install it: the CLI (`gm`), the MCP server for Claude Code, Claude " +
+      "Desktop or Cursor, the Claude Code plugin, and the GitHub Action that funds a test wallet in CI. Use it " +
+      "when the user wants gasmoney outside this page.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
     async execute() {
@@ -284,18 +387,21 @@ const definitions = [
 ];
 
 // The objects agents get. Every call is tracked, and anything unexpected comes back as a
-// value: a thrown error would reach the agent only as a generic failure.
-const tools = definitions.map((d) => ({
+// value: a thrown error would reach the agent only as a generic failure. A cancelled call
+// is the exception: it is re-thrown, so the browser knows it was stopped.
+const tools = definitions.map(({ annotations, ...d }) => ({
   ...d,
   async execute(args, context) {
     track(d.name);
     try {
       return await d.execute(args ?? {}, context);
     } catch (e) {
+      if (abortSignalOf(context)?.aborted) throw e;
       console.error(`gasmoney WebMCP tool ${d.name} failed:`, e);
       return { ok: false, error: `Unexpected failure in ${d.name}: ${e?.message ?? e}` };
     }
   },
+  annotations, // after execute, as the WebMCP guidance places it
 }));
 status.tools = tools.map((t) => ({ name: t.name, title: t.title, description: t.description }));
 window.__gasmoneyTools = tools;
@@ -336,11 +442,10 @@ async function registerInto(mc, where) {
   attempted.add(mc);
   let ok = false;
   try {
+    // registerTool only: provideContext() and unregisterTool() are gone from current WebMCP.
+    // A static page never swaps its tools, so no unregister signal is passed.
     if (typeof mc.registerTool === "function") {
       for (const tool of tools) await mc.registerTool(tool);
-      ok = true;
-    } else if (typeof mc.provideContext === "function") {
-      await mc.provideContext({ tools }); // early experimental builds
       ok = true;
     }
   } catch (e) {
@@ -359,7 +464,15 @@ async function registerAllPresent() {
   return any;
 }
 
-registerAllPresent().then((now) => {
+const firstRegistration = registerAllPresent();
+// Tell browser agents to wait for the tools rather than read a partial list (Chrome 160+;
+// earlier builds have registerTool without it).
+try {
+  document.modelContext?.waitForToolsUntil?.(firstRegistration);
+} catch {
+  // Only a hint to agents; registration goes ahead regardless.
+}
+firstRegistration.then((now) => {
   status.checked = true;
   emit("ready", { registered: now });
   banner(now);
